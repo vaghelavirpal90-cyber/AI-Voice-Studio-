@@ -46,7 +46,7 @@
 
 const $ = id => document.getElementById(id);
 let audioUrl = null, wavBlob = null, engineName = 'WASM Q8';
-let voiceWorker=null,workerReady=null,workerSeq=0;const workerJobs=new Map();
+let voiceWorker=null,workerReady=null,rejectWorkerReady=null,workerSeq=0;const workerJobs=new Map();
 const voiceSets = {
  'en-us': {
   female: [['af_heart','Heart'],['af_alloy','Alloy'],['af_aoede','Aoede'],['af_bella','Bella'],['af_jessica','Jessica'],['af_kore','Kore'],['af_nicole','Nicole'],['af_nova','Nova'],['af_river','River'],['af_sarah','Sarah'],['af_sky','Sky']],
@@ -236,15 +236,17 @@ function ensureVoiceWorker(){
  if(voiceWorker)return Promise.resolve();
  if(workerReady)return workerReady;
  workerReady=new Promise((resolve,reject)=>{
+  rejectWorkerReady=reject;
   try{
    voiceWorker=new Worker(new URL('./voice-worker.js',import.meta.url),{type:'module'});
    voiceWorker.onmessage=event=>{
     const msg=event.data||{};
+    if(msg.type==='error'&&msg.id==null){rejectWorkerReady?.(new Error(msg.error||'Voice engine initialization failed.'));return}
     if(msg.type==='progress'){setStatus(msg.message,msg.progress||5);return}
     const job=workerJobs.get(msg.id);if(!job)return;
     if(msg.type==='result'){workerJobs.delete(msg.id);job.resolve(new Blob([msg.buffer],{type:'audio/wav'}))}
     else if(msg.type==='error'){workerJobs.delete(msg.id);job.reject(new Error(msg.error||'Voice worker failed.'))}
-    if(msg.type==='ready')resolve();
+    if(msg.type==='ready'){rejectWorkerReady=null;resolve();}
    };
    voiceWorker.onerror=event=>{const error=new Error(event.message||'Voice worker crashed.');workerJobs.forEach(job=>job.reject(error));workerJobs.clear();reject(error)};
    voiceWorker.postMessage({type:'init'});
