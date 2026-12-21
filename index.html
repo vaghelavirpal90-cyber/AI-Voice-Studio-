@@ -46,7 +46,7 @@
 
 const $ = id => document.getElementById(id);
 let audioUrl = null, wavBlob = null, engineName = 'WASM Q8';
-let voiceWorker=null,workerReady=null,rejectWorkerReady=null,workerSeq=0;const workerJobs=new Map();
+let voiceWorker=null,workerReady=null,rejectWorkerReady=null,workerInitialized=false,workerSeq=0;const workerJobs=new Map();
 const voiceSets = {
  'en-us': {
   female: [['af_heart','Heart'],['af_alloy','Alloy'],['af_aoede','Aoede'],['af_bella','Bella'],['af_jessica','Jessica'],['af_kore','Kore'],['af_nicole','Nicole'],['af_nova','Nova'],['af_river','River'],['af_sarah','Sarah'],['af_sky','Sky']],
@@ -233,26 +233,50 @@ async function renderHistory(){
 }
 renderHistory();
 function ensureVoiceWorker(){
- if(voiceWorker)return Promise.resolve();
+ if(voiceWorker&&workerReady&&workerInitialized)return Promise.resolve();
  if(workerReady)return workerReady;
  workerReady=new Promise((resolve,reject)=>{
-  rejectWorkerReady=reject;
+  let settled=false,timer=null;
+  const fail=error=>{
+   if(settled)return;
+   settled=true;
+   if(timer)clearTimeout(timer);
+   rejectWorkerReady=null;
+   workerInitialized=false;
+   const failedWorker=voiceWorker;
+   voiceWorker=null;workerReady=null;
+   try{failedWorker?.terminate()}catch{}
+   reject(error instanceof Error?error:new Error(String(error||'Voice engine initialization failed.')));
+  };
+  rejectWorkerReady=fail;
   try{
    voiceWorker=new Worker(new URL('./voice-worker.js',import.meta.url),{type:'module'});
    voiceWorker.onmessage=event=>{
     const msg=event.data||{};
-    if(msg.type==='error'&&msg.id==null){rejectWorkerReady?.(new Error(msg.error||'Voice engine initialization failed.'));return}
+    if(msg.type==='ready'){
+     if(settled)return;
+     settled=true;if(timer)clearTimeout(timer);
+     workerInitialized=true;rejectWorkerReady=null;resolve();return;
+    }
+    if(msg.type==='error'&&msg.id==null){fail(new Error(msg.error||'Voice engine initialization failed.'));return}
     if(msg.type==='progress'){setStatus(msg.message,msg.progress||5);return}
-    if(msg.type==='ready'){rejectWorkerReady=null;resolve();return}
     const job=workerJobs.get(msg.id);if(!job)return;
-    if(msg.type==='result'){workerJobs.delete(msg.id);job.resolve(new Blob([msg.buffer],{type:'audio/wav'}))}
-    else if(msg.type==='error'){workerJobs.delete(msg.id);job.reject(new Error(msg.error||'Voice worker failed.'))}
+    if(msg.type==='result'){
+     workerJobs.delete(msg.id);clearTimeout(job.timer);
+     job.resolve(new Blob([msg.buffer],{type:'audio/wav'}));
+    }else if(msg.type==='error'){
+     workerJobs.delete(msg.id);clearTimeout(job.timer);
+     job.reject(new Error(msg.error||'Voice worker failed.'));
+    }
    };
-   voiceWorker.onerror=event=>{const error=new Error(event.message||'Voice worker crashed.');workerJobs.forEach(job=>job.reject(error));workerJobs.clear();reject(error)};
+   voiceWorker.onerror=event=>{
+    const error=new Error(event.message||'Voice worker crashed. Reload the page and retry.');
+    workerJobs.forEach(job=>{clearTimeout(job.timer);job.reject(error)});workerJobs.clear();
+    fail(error);
+   };
    voiceWorker.postMessage({type:'init'});
-   const timer=setTimeout(()=>reject(new Error('Voice engine initialization timed out. Reload the page and try again.')),180000);
-   workerReady.then(()=>clearTimeout(timer),()=>clearTimeout(timer));
-  }catch(error){reject(error)}
+   timer=setTimeout(()=>fail(new Error('Voice model initialization timed out after 3 minutes. Check the connection and reload.')),180000);
+  }catch(error){fail(error)}
  });
  return workerReady;
 }
@@ -260,8 +284,13 @@ async function generateClip(text,voice,speed){
  await ensureVoiceWorker();
  const id=++workerSeq;
  return new Promise((resolve,reject)=>{
-  workerJobs.set(id,{resolve,reject});
-  voiceWorker.postMessage({type:'generate',id,text,voice,speed});
+  const timer=setTimeout(()=>{
+   workerJobs.delete(id);
+   reject(new Error('Audio generation timed out. Try a shorter paragraph or reload the page.'));
+  },180000);
+  workerJobs.set(id,{resolve,reject,timer});
+  try{voiceWorker.postMessage({type:'generate',id,text,voice,speed})}
+  catch(error){clearTimeout(timer);workerJobs.delete(id);reject(error)}
  });
 }
 async function getCachedPreview(voice){
@@ -308,9 +337,14 @@ generate.addEventListener('click',async()=>{
   wavBlob=await mergeWavBlobs(parts);
   if(!wavBlob.size)throw new Error('The WAV file is empty. Please retry generation.');
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
-  $('player').src=audioUrl;$('audioCard').classList.add('show');
+  const player=$('player');
+  player.pause();player.src=audioUrl;player.preload='auto';
+  $('audioCard').classList.add('show');player.load();
   await saveHistory(wavBlob,text,voice);
-  setStatus('Your complete voiceover is ready! · '+paragraphs.length+' paragraph(s) · '+engineName,100);
+  let playbackMessage='Audio generated successfully. Press Play in the audio player to hear it.';
+  try{await player.play();playbackMessage='Audio generated and playback started.'}
+  catch(playError){console.info('Automatic playback was blocked by the browser; use the player controls.',playError)}
+  setStatus(playbackMessage+' · '+paragraphs.length+' paragraph(s) · '+engineName,100);
  }catch(err){console.error(err);setStatus('Could not generate audio: '+(err?.message||'Unknown error')+'. Check your connection and try again.',0)}
  finally{generate.disabled=false}
 });
