@@ -73,16 +73,27 @@ $('count').textContent = script.value.length.toLocaleString()+' / 12,000';
 $('speed').addEventListener('input',()=> $('speedValue').textContent = Number($('speed').value).toFixed(2)+'×');
 function setStatus(message,pct){status.classList.add('show');$('statusText').textContent=message;$('progress').style.width=pct+'%'}
 function splitIntoParagraphs(value){
- const blocks=value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean), out=[];
+ const blocks=value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean),out=[],limit=300;
  for(const block of blocks){
-  if(block.length<=300){out.push(block);continue}
   const sentences=block.match(/[^.!?]+[.!?]+[\])'"”’]*|[^.!?]+$/g)||[block];
   let part='';
-  for(const sentence of sentences){
-   if(part && (part.length+sentence.length)>300){out.push(part.trim());part=''}
-   part+=sentence;
+  for(let sentence of sentences){
+   sentence=sentence.trim();if(!sentence)continue;
+   if(sentence.length>limit){
+    if(part){out.push(part);part=''}
+    const words=sentence.split(/\s+/);let piece='';
+    for(const word of words){
+     if(piece&&piece.length+1+word.length>limit){out.push(piece);piece=''}
+     if(word.length>limit){for(let p=0;p<word.length;p+=limit)out.push(word.slice(p,p+limit))}
+     else piece+=(piece?' ':'')+word;
+    }
+    if(piece)part=piece;
+    continue;
+   }
+   if(part&&part.length+1+sentence.length>limit){out.push(part);part=''}
+   part+=(part?' ':'')+sentence;
   }
-  if(part.trim())out.push(part.trim());
+  if(part)out.push(part);
  }
  return out;
 }
@@ -94,43 +105,45 @@ function deliverySpeed(text,base){
  if(calm&&!excited)return Math.max(.7,base*.93);
  return base;
 }
-async function mergeAudioSamples(parts,pauseMs=260){
+async function inspectWavBlob(blob){
+ if(!(blob instanceof Blob)||blob.size<44)throw new Error('The voice engine returned an empty audio file.');
+ const head=await blob.slice(0,65536).arrayBuffer(),view=new DataView(head);
+ if(view.byteLength<12||view.getUint32(0,false)!==0x52494646||view.getUint32(8,false)!==0x57415645)throw new Error('The voice engine returned an invalid WAV file.');
+ let offset=12,fmt=null,data=null;
+ while(offset+8<=view.byteLength){
+  const id=view.getUint32(offset,false),size=view.getUint32(offset+4,true),begin=offset+8;
+  if(id===0x666d7420&&begin+size<=view.byteLength)fmt=new Uint8Array(head,begin,size);
+  if(id===0x64617461){data={offset:begin,size};break}
+  offset=begin+size+(size%2);
+ }
+ if(!fmt||!data||data.size<=0||data.offset+data.size>blob.size)throw new Error('Could not read the generated WAV audio data.');
+ const f=new DataView(fmt.buffer,fmt.byteOffset,fmt.byteLength);
+ return {blob,dataOffset:data.offset,dataSize:data.size,format:f.getUint16(0,true),channels:f.getUint16(2,true),rate:f.getUint32(4,true),byteRate:f.getUint32(8,true),align:f.getUint16(12,true),bits:f.getUint16(14,true),fmt};
+}
+async function mergeWavBlobs(parts,pauseMs=260){
  if(!parts.length)throw new Error('No audio was generated.');
- const rate=parts[0].rate;
- if(!Number.isFinite(rate)||rate<=0)throw new Error('The audio engine returned an invalid sample rate.');
- if(parts.some(p=>!p.samples?.length||p.rate!==rate))throw new Error('The audio engine returned empty or inconsistent audio samples.');
- const pauseSamples=Math.round(rate*pauseMs/1000);
- const totalSamples=parts.reduce((n,p)=>n+p.samples.length,0)+pauseSamples*Math.max(0,parts.length-1);
- if(!totalSamples)throw new Error('The generated audio contains no samples.');
- const dataBytes=totalSamples*2,header=new ArrayBuffer(44),view=new DataView(header);
- const writeId=(offset,value)=>{for(let i=0;i<4;i++)view.setUint8(offset+i,value.charCodeAt(i))};
- writeId(0,'RIFF');view.setUint32(4,36+dataBytes,true);writeId(8,'WAVE');
- writeId(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);
- view.setUint16(22,1,true);view.setUint32(24,rate,true);view.setUint32(28,rate*2,true);
- view.setUint16(32,2,true);view.setUint16(34,16,true);writeId(36,'data');view.setUint32(40,dataBytes,true);
- const chunks=[new Uint8Array(header)],batchSize=16384;
- let completed=0;
+ const first=parts[0];
+ if(first.format!==1||first.bits!==16||!first.channels||!first.rate)throw new Error('Unsupported audio format returned by the voice engine.');
+ if(parts.some(p=>p.format!==first.format||p.bits!==first.bits||p.channels!==first.channels||p.rate!==first.rate||p.align!==first.align))throw new Error('Generated paragraphs use inconsistent audio formats.');
+ const pauseBytes=Math.round(first.rate*pauseMs/1000)*first.align;
+ const dataBytes=parts.reduce((sum,p)=>sum+p.dataSize,0)+pauseBytes*Math.max(0,parts.length-1);
+ if(dataBytes>0xffffffff-36)throw new Error('This recording is too long to export as a WAV file.');
+ const header=new ArrayBuffer(44),v=new DataView(header);
+ const writeId=(offset,value)=>{for(let i=0;i<4;i++)v.setUint8(offset+i,value.charCodeAt(i))};
+ writeId(0,'RIFF');v.setUint32(4,36+dataBytes,true);writeId(8,'WAVE');
+ writeId(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,first.format,true);
+ v.setUint16(22,first.channels,true);v.setUint32(24,first.rate,true);v.setUint32(28,first.byteRate,true);
+ v.setUint16(32,first.align,true);v.setUint16(34,first.bits,true);writeId(36,'data');v.setUint32(40,dataBytes,true);
+ const chunks=[new Uint8Array(header)];
  for(let i=0;i<parts.length;i++){
-  const samples=parts[i].samples;
-  for(let start=0;start<samples.length;start+=batchSize){
-   const end=Math.min(start+batchSize,samples.length),pcm=new Int16Array(end-start);
-   for(let j=start;j<end;j++){
-    const value=Math.max(-1,Math.min(1,samples[j]));
-    pcm[j-start]=value<0?value*32768:value*32767;
-   }
-   chunks.push(new Uint8Array(pcm.buffer));
-   completed+=end-start;
-   setStatus('Preparing audio without blocking the page… '+Math.round(completed/totalSamples*100)+'%',97+Math.round(completed/totalSamples*2));
-   await new Promise(resolve=>setTimeout(resolve,0));
-  }
-  parts[i].samples=null;
-  if(i<parts.length-1){
-   let remaining=pauseSamples;
-   while(remaining>0){const count=Math.min(batchSize,remaining);chunks.push(new Uint8Array(count*2));remaining-=count;await new Promise(resolve=>setTimeout(resolve,0))}
-  }
+  const part=parts[i];chunks.push(part.blob.slice(part.dataOffset,part.dataOffset+part.dataSize));
+  if(i<parts.length-1&&pauseBytes)chunks.push(new Uint8Array(pauseBytes));
+  setStatus('Combining audio clips… '+Math.round((i+1)/parts.length*100)+'%',97+Math.round((i+1)/parts.length*2));
+  await new Promise(resolve=>setTimeout(resolve,0));
  }
  return new Blob(chunks,{type:'audio/wav'});
 }
+
 const DB_NAME='ai-voice-studio-history',DB_STORE='generations';
 function openHistoryDB(){
  return new Promise((resolve,reject)=>{
@@ -267,11 +280,13 @@ generate.addEventListener('click',async()=>{
    const pct=10+Math.round((i/paragraphs.length)*85);
    setStatus('Generating paragraph '+(i+1)+' of '+paragraphs.length+'…',pct);
    const result=await synthesizer.generate(paragraphs[i],{voice,speed:deliverySpeed(paragraphs[i],baseSpeed)});
-   if(!result?.audio?.length||!result?.sampling_rate)throw new Error('The voice engine returned empty audio. Please retry generation.');
-   parts.push({samples:result.audio,rate:result.sampling_rate});
+   if(!result?.toBlob)throw new Error('The voice engine returned an unsupported audio result.');
+   const clip=await inspectWavBlob(result.toBlob());
+   parts.push(clip);
+   setStatus('Generated paragraph '+(i+1)+' of '+paragraphs.length+'. Preparing final audio…',10+Math.round((i+1)/paragraphs.length*85));
   }
-  setStatus('Building WAV audio…',97);
-  wavBlob=await mergeAudioSamples(parts);
+  setStatus('Combining audio clips without loading them all into memory…',97);
+  wavBlob=await mergeWavBlobs(parts);
   if(!wavBlob.size)throw new Error('The WAV file is empty. Please retry generation.');
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
   $('player').src=audioUrl;$('audioCard').classList.add('show');
