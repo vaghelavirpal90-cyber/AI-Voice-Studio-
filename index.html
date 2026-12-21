@@ -243,10 +243,10 @@ function ensureVoiceWorker(){
     const msg=event.data||{};
     if(msg.type==='error'&&msg.id==null){rejectWorkerReady?.(new Error(msg.error||'Voice engine initialization failed.'));return}
     if(msg.type==='progress'){setStatus(msg.message,msg.progress||5);return}
+    if(msg.type==='ready'){rejectWorkerReady=null;resolve();return}
     const job=workerJobs.get(msg.id);if(!job)return;
     if(msg.type==='result'){workerJobs.delete(msg.id);job.resolve(new Blob([msg.buffer],{type:'audio/wav'}))}
     else if(msg.type==='error'){workerJobs.delete(msg.id);job.reject(new Error(msg.error||'Voice worker failed.'))}
-    if(msg.type==='ready'){rejectWorkerReady=null;resolve();}
    };
    voiceWorker.onerror=event=>{const error=new Error(event.message||'Voice worker crashed.');workerJobs.forEach(job=>job.reject(error));workerJobs.clear();reject(error)};
    voiceWorker.postMessage({type:'init'});
