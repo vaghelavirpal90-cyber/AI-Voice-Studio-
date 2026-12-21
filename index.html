@@ -75,11 +75,11 @@ function setStatus(message,pct){status.classList.add('show');$('statusText').tex
 function splitIntoParagraphs(value){
  const blocks=value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean), out=[];
  for(const block of blocks){
-  if(block.length<=2200){out.push(block);continue}
+  if(block.length<=500){out.push(block);continue}
   const sentences=block.match(/[^.!?]+[.!?]+[\])'"”’]*|[^.!?]+$/g)||[block];
   let part='';
   for(const sentence of sentences){
-   if(part && (part.length+sentence.length)>2200){out.push(part.trim());part=''}
+   if(part && (part.length+sentence.length)>500){out.push(part.trim());part=''}
    part+=sentence;
   }
   if(part.trim())out.push(part.trim());
@@ -163,15 +163,14 @@ async function renderHistory(){
 renderHistory();
 async function ensureSynthesizer(){
  if(synthesizer)return;
- const progress_callback=p=>{if(p.status==='progress'&&p.total)setStatus('Downloading voice model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)};
- setStatus('Checking device acceleration…',5);
- let adapter=null;
- try{if(navigator.gpu)adapter=await navigator.gpu.requestAdapter()}catch(e){console.info('WebGPU unavailable; using WASM.',e)}
- if(adapter){
-  try{setStatus('Starting GPU-accelerated voice engine…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'fp32',device:'webgpu',progress_callback});engineName='WebGPU'}
-  catch(e){console.warn('WebGPU setup failed; falling back to WASM.',e);synthesizer=null}
- }
- if(!synthesizer){setStatus('Starting compatibility voice engine…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback});engineName='WASM'}
+ const progress_callback=p=>{
+  if(p.status==='progress'&&p.total)setStatus('Downloading compact voice model… '+Math.round(p.progress)+'%',Math.min(88,8+p.progress*.8));
+  else if(p.status==='done')setStatus('Model downloaded. Loading mobile-safe engine…',90);
+ };
+ // Use quantized WASM on phones: fp32 WebGPU can exhaust mobile GPU memory.
+ setStatus('Starting mobile-safe voice engine…',5);
+ synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback});
+ engineName='WASM Q8';
 }
 async function getCachedPreview(voice){
  const db=await openHistoryDB(),tx=db.transaction('voicePreviews','readonly'),req=tx.objectStore('voicePreviews').get(voice);
@@ -184,7 +183,7 @@ async function cachePreview(voice,blob){
 }
 $('previewVoice').addEventListener('click',async()=>{
  const button=$('previewVoice'),voice=$('voice').value;
- button.disabled=true;$('previewStatus').textContent='Preparing voice preview…';
+ button.disabled=true;generate.disabled=true;$('previewStatus').textContent='Preparing voice preview…';
  try{
   let blob=await getCachedPreview(voice);
   if(!blob){
@@ -198,7 +197,7 @@ $('previewVoice').addEventListener('click',async()=>{
   $('previewStatus').textContent='Preview ready · saved on this device for next time.';
   await player.play();
  }catch(error){console.error(error);$('previewStatus').textContent='Preview failed: '+(error?.message||'Please try again.')}
- finally{button.disabled=false}
+ finally{button.disabled=false;generate.disabled=false}
 });
 generate.addEventListener('click',async()=>{
  const text=script.value.trim();if(!text){setStatus('Please enter some text first.',0);return}
