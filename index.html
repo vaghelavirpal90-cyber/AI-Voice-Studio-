@@ -272,7 +272,9 @@ function ensureVoiceWorker(){
    voiceWorker.onerror=event=>{
     const error=new Error(event.message||'Voice worker crashed. Reload the page and retry.');
     workerJobs.forEach(job=>{clearTimeout(job.timer);job.reject(error)});workerJobs.clear();
-    fail(error);
+    const failedWorker=voiceWorker;voiceWorker=null;workerReady=null;workerInitialized=false;rejectWorkerReady=null;
+    try{failedWorker?.terminate()}catch{}
+    if(!settled){fail(error)}
    };
    voiceWorker.postMessage({type:'init'});
    timer=setTimeout(()=>fail(new Error('Voice model initialization timed out after 3 minutes. Check the connection and reload.')),180000);
