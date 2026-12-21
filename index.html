@@ -141,21 +141,56 @@ async function saveHistory(blob,scriptText,voice){
 async function renderHistory(){
  const host=$('historyList');
  try{
-  const db=await openHistoryDB(),tx=db.transaction(DB_STORE,'readonly'),request=tx.objectStore(DB_STORE).getAll();
-  const items=await new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
+  const db=await openHistoryDB(),tx=db.transaction(DB_STORE,'readonly'),store=tx.objectStore(DB_STORE);
+  const items=await new Promise((resolve,reject)=>{
+   const list=[],request=store.openCursor();
+   request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve(list);return}
+    const item=cursor.value;list.push({id:item.id,script:item.script,voice:item.voice,created:item.created});cursor.continue();
+   };
+   request.onerror=()=>reject(request.error);
+  });
   db.close();items.sort((a,b)=>b.created-a.created);host.replaceChildren();
   if(!items.length){host.className='empty-history';host.textContent='Your generated audio will be saved on this device.';return}
   host.className='';
-  items.forEach(item=>{
+  items.slice(0,20).forEach(item=>{
    const row=document.createElement('div');row.className='history-item';
    const info=document.createElement('div');info.className='history-info';
-   const title=document.createElement('b');title.textContent=item.script.slice(0,75)||'Voice generation';
+   const title=document.createElement('b');title.textContent=(item.script||'').slice(0,75)||'Voice generation';
    const meta=document.createElement('span');meta.textContent=new Date(item.created).toLocaleString()+' · '+item.voice;
    info.append(title,meta);
    const play=document.createElement('button');play.className='btn secondary';play.textContent='Play';
-   play.addEventListener('click',()=>{const url=URL.createObjectURL(item.blob);$('player').src=url;$('audioCard').classList.add('show');$('player').play().catch(()=>{});});
+   play.addEventListener('click',async()=>{
+    play.disabled=true;play.textContent='Loading…';
+    try{
+     const db=await openHistoryDB(),tx=db.transaction(DB_STORE,'readonly'),request=tx.objectStore(DB_STORE).get(item.id);
+     const record=await new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
+     db.close();
+     if(!record?.blob?.size)throw new Error('This saved recording is empty or unavailable.');
+     const player=$('player');
+     if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null}
+     player.pause();player.removeAttribute('src');player.load();
+     audioUrl=URL.createObjectURL(record.blob);player.src=audioUrl;player.preload='metadata';
+     $('audioCard').classList.add('show');player.load();
+     await new Promise((resolve,reject)=>{
+      const ready=()=>{cleanup();resolve()},failed=()=>{cleanup();reject(new Error('The saved WAV could not be opened.'))};
+      const cleanup=()=>{player.removeEventListener('loadedmetadata',ready);player.removeEventListener('error',failed)};
+      player.addEventListener('loadedmetadata',ready,{once:true});player.addEventListener('error',failed,{once:true});
+     });
+     await player.play();
+    }catch(error){console.error('History playback failed:',error);setStatus('History playback failed: '+error.message,0)}
+    finally{play.disabled=false;play.textContent='Play'}
+   });
    const save=document.createElement('button');save.className='btn secondary';save.textContent='↓';
-   save.addEventListener('click',()=>{const url=URL.createObjectURL(item.blob),a=document.createElement('a');a.href=url;a.download='ai-voice-history.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+   save.addEventListener('click',async()=>{
+    save.disabled=true;
+    try{
+     const db=await openHistoryDB(),tx=db.transaction(DB_STORE,'readonly'),request=tx.objectStore(DB_STORE).get(item.id);
+     const record=await new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});db.close();
+     if(!record?.blob?.size)throw new Error('Saved recording unavailable.');
+     const url=URL.createObjectURL(record.blob),a=document.createElement('a');a.href=url;a.download='ai-voice-history.wav';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+    }catch(error){setStatus('Could not download history: '+error.message,0)}
+    finally{save.disabled=false}
+   });
    row.append(info,play,save);host.append(row);
   });
  }catch(error){host.textContent='Local history is unavailable in this browser.';console.warn(error)}
