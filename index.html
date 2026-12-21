@@ -30,7 +30,7 @@
 <aside class="card">
 <h2>🎛️ Voice settings</h2>
 <div class="field"><label class="label" for="language">Language / accent</label><select id="language"><option value="en-us">English (US)</option><option value="en-gb">English (UK)</option></select></div>
-<div class="field"><label class="label" for="voice">Voice</label><select id="voice"><option value="af_heart">Heart · Female</option><option value="af_bella">Bella · Female</option><option value="af_nicole">Nicole · Female</option><option value="am_michael">Michael · Male</option><option value="am_adam">Adam · Male</option><option value="af_sarah">Sarah · Female</option><option value="af_sky">Sky · Female</option><option value="bf_emma">Emma · British female</option><option value="bm_george">George · British male</option></select><div class="hint">This model currently provides English voices.</div></div>
+<div class="field"><label class="label" for="voice">Voice</label><select id="voice"></select><div class="hint" id="voiceHint">29 built-in English voices · grouped by gender and accent.</div></div>
 <div class="field"><div class="range-head"><label class="label" for="speed">Speaking speed</label><output id="speedValue">1.0×</output></div><input id="speed" type="range" min=".7" max="1.3" value="1" step=".05"><div class="meta"><span>Slower</span><span>Faster</span></div></div>
 <button class="btn primary" id="generate">Generate AI Voice&nbsp; →</button>
 <div class="status" id="status"><span id="statusText">Preparing voice engine…</span><div class="bar"><i id="progress"></i></div></div>
@@ -43,7 +43,28 @@
 <script type="module">
 import { KokoroTTS } from 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
 const $ = id => document.getElementById(id);
-let synthesizer = null, audioUrl = null, wavBlob = null;
+let synthesizer = null, audioUrl = null, wavBlob = null, engineName = '';
+const voiceSets = {
+ 'en-us': {
+  female: [['af_heart','Heart'],['af_alloy','Alloy'],['af_aoede','Aoede'],['af_bella','Bella'],['af_jessica','Jessica'],['af_kore','Kore'],['af_nicole','Nicole'],['af_nova','Nova'],['af_river','River'],['af_sarah','Sarah'],['af_sky','Sky']],
+  male: [['am_adam','Adam'],['am_echo','Echo'],['am_eric','Eric'],['am_fenrir','Fenrir'],['am_liam','Liam'],['am_michael','Michael'],['am_onyx','Onyx'],['am_puck','Puck'],['am_santa','Santa']]
+ },
+ 'en-gb': {
+  female: [['bf_alice','Alice'],['bf_emma','Emma'],['bf_isabella','Isabella'],['bf_lily','Lily']],
+  male: [['bm_daniel','Daniel'],['bm_fable','Fable'],['bm_george','George'],['bm_lewis','Lewis']]
+ }
+};
+function populateVoices(){
+ const groups=voiceSets[$('language').value], select=$('voice');
+ select.replaceChildren();
+ for(const [key,label] of [['female','Female voices'],['male','Male voices']]){
+  const group=document.createElement('optgroup');group.label=label;
+  for(const [id,name] of groups[key]){const option=document.createElement('option');option.value=id;option.textContent=name;group.append(option)}
+  select.append(group);
+ }
+ $('voiceHint').textContent=$('language').value==='en-us'?'20 American English voices · 11 female, 9 male.':'8 British English voices · 4 female, 4 male.';
+}
+populateVoices();
 const script = $('script'), generate = $('generate'), status = $('status');
 script.addEventListener('input',()=> $('count').textContent = script.value.length.toLocaleString()+' / 12,000');
 $('count').textContent = script.value.length.toLocaleString()+' / 12,000';
@@ -54,22 +75,26 @@ generate.addEventListener('click',async()=>{
  if(text.length>12000){setStatus('Please keep your script under 12,000 characters.',0);return}
  generate.disabled=true;$('audioCard').classList.remove('show');
  try{
-  if(!synthesizer){setStatus('Downloading AI voice model. First load may take a few minutes…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.total)setStatus('Downloading model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)}})}
+  if(!synthesizer){
+   const progress_callback=p=>{if(p.status==='progress'&&p.total)setStatus('Downloading voice model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)};
+   setStatus('Checking device acceleration…',5);
+   let adapter=null;
+   try{if(navigator.gpu)adapter=await navigator.gpu.requestAdapter()}catch(e){console.info('WebGPU unavailable; using WASM.',e)}
+   if(adapter){
+    try{setStatus('Starting GPU-accelerated voice engine…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'fp32',device:'webgpu',progress_callback});engineName='WebGPU';}
+    catch(e){console.warn('WebGPU setup failed; falling back to WASM.',e);synthesizer=null}
+   }
+   if(!synthesizer){setStatus('Starting compatibility voice engine…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback});engineName='WASM';}
+  }
   setStatus('Generating your voice…',95);
   const result=await synthesizer.generate(text,{voice:$('voice').value,speed:Number($('speed').value)});
   wavBlob=result.toBlob();
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
-  $('player').src=audioUrl;$('audioCard').classList.add('show');setStatus('Your AI voice is ready!',100);
+  $('player').src=audioUrl;$('audioCard').classList.add('show');setStatus('Your AI voice is ready! · '+engineName,100);
  }catch(err){console.error(err);setStatus('Could not generate audio: '+(err?.message||'Unknown error')+'. Check your connection and try again.',0)}
  finally{generate.disabled=false}
 });
 $('download').addEventListener('click',()=>{if(!wavBlob)return;const a=document.createElement('a');a.href=audioUrl;a.download='ai-voice-studio.wav';a.click()});
-$('language').addEventListener('change',()=> {
- const lang=$('language').value;
- const voices=lang==='en-gb'
-  ? [['bf_emma','Emma · Female'],['bf_isabella','Isabella · Female'],['bm_george','George · Male'],['bm_lewis','Lewis · Male']]
-  : [['af_heart','Heart · Female'],['af_bella','Bella · Female'],['af_nicole','Nicole · Female'],['af_sarah','Sarah · Female'],['af_sky','Sky · Female'],['am_adam','Adam · Male'],['am_michael','Michael · Male']];
- $('voice').innerHTML=voices.map(v=>'<option value="'+v[0]+'">'+v[1]+'</option>').join('');
-});
+$('language').addEventListener('change',populateVoices);
 </script>
 </body></html>
