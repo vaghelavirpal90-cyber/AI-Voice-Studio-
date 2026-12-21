@@ -75,11 +75,11 @@ function setStatus(message,pct){status.classList.add('show');$('statusText').tex
 function splitIntoParagraphs(value){
  const blocks=value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean), out=[];
  for(const block of blocks){
-  if(block.length<=500){out.push(block);continue}
+  if(block.length<=300){out.push(block);continue}
   const sentences=block.match(/[^.!?]+[.!?]+[\])'"”’]*|[^.!?]+$/g)||[block];
   let part='';
   for(const sentence of sentences){
-   if(part && (part.length+sentence.length)>500){out.push(part.trim());part=''}
+   if(part && (part.length+sentence.length)>300){out.push(part.trim());part=''}
    part+=sentence;
   }
   if(part.trim())out.push(part.trim());
@@ -94,36 +94,48 @@ function deliverySpeed(text,base){
  if(calm&&!excited)return Math.max(.7,base*.93);
  return base;
 }
-function mergeAudioSamples(parts,pauseMs=260){
+async function mergeAudioSamples(parts,pauseMs=260){
  if(!parts.length)throw new Error('No audio was generated.');
  const rate=parts[0].rate;
  if(!Number.isFinite(rate)||rate<=0)throw new Error('The audio engine returned an invalid sample rate.');
- if(parts.some(p=>!p.samples||!p.samples.length||p.rate!==rate))throw new Error('The audio engine returned empty or inconsistent audio samples.');
+ if(parts.some(p=>!p.samples?.length||p.rate!==rate))throw new Error('The audio engine returned empty or inconsistent audio samples.');
  const pauseSamples=Math.round(rate*pauseMs/1000);
  const totalSamples=parts.reduce((n,p)=>n+p.samples.length,0)+pauseSamples*Math.max(0,parts.length-1);
  if(!totalSamples)throw new Error('The generated audio contains no samples.');
- const dataBytes=totalSamples*2,buffer=new ArrayBuffer(44+dataBytes),view=new DataView(buffer);
+ const dataBytes=totalSamples*2,header=new ArrayBuffer(44),view=new DataView(header);
  const writeId=(offset,value)=>{for(let i=0;i<4;i++)view.setUint8(offset+i,value.charCodeAt(i))};
  writeId(0,'RIFF');view.setUint32(4,36+dataBytes,true);writeId(8,'WAVE');
  writeId(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);
  view.setUint16(22,1,true);view.setUint32(24,rate,true);view.setUint32(28,rate*2,true);
  view.setUint16(32,2,true);view.setUint16(34,16,true);writeId(36,'data');view.setUint32(40,dataBytes,true);
- let offset=44;
+ const chunks=[new Uint8Array(header)],batchSize=16384;
+ let completed=0;
  for(let i=0;i<parts.length;i++){
   const samples=parts[i].samples;
-  for(let j=0;j<samples.length;j++){
-   const value=Math.max(-1,Math.min(1,samples[j]));
-   view.setInt16(offset,value<0?value*32768:value*32767,true);offset+=2;
+  for(let start=0;start<samples.length;start+=batchSize){
+   const end=Math.min(start+batchSize,samples.length),pcm=new Int16Array(end-start);
+   for(let j=start;j<end;j++){
+    const value=Math.max(-1,Math.min(1,samples[j]));
+    pcm[j-start]=value<0?value*32768:value*32767;
+   }
+   chunks.push(new Uint8Array(pcm.buffer));
+   completed+=end-start;
+   setStatus('Preparing audio without blocking the page… '+Math.round(completed/totalSamples*100)+'%',97+Math.round(completed/totalSamples*2));
+   await new Promise(resolve=>setTimeout(resolve,0));
   }
-  if(i<parts.length-1){offset+=pauseSamples*2}
+  parts[i].samples=null;
+  if(i<parts.length-1){
+   let remaining=pauseSamples;
+   while(remaining>0){const count=Math.min(batchSize,remaining);chunks.push(new Uint8Array(count*2));remaining-=count;await new Promise(resolve=>setTimeout(resolve,0))}
+  }
  }
- return new Blob([buffer],{type:'audio/wav'});
+ return new Blob(chunks,{type:'audio/wav'});
 }
 const DB_NAME='ai-voice-studio-history',DB_STORE='generations';
 function openHistoryDB(){
  return new Promise((resolve,reject)=>{
-  const request=indexedDB.open(DB_NAME,2);
-  request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains(DB_STORE))db.createObjectStore(DB_STORE,{keyPath:'id',autoIncrement:true});if(!db.objectStoreNames.contains('voicePreviews'))db.createObjectStore('voicePreviews',{keyPath:'voice'});};
+  const request=indexedDB.open(DB_NAME,3);
+  request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains(DB_STORE))db.createObjectStore(DB_STORE,{keyPath:'id',autoIncrement:true});if(!db.objectStoreNames.contains('voicePreviews'))db.createObjectStore('voicePreviews',{keyPath:'voice'});const generations=request.transaction.objectStore(DB_STORE);if(!generations.indexNames.contains('created'))generations.createIndex('created','created',{unique:false});};
   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
  });
 }
@@ -131,10 +143,20 @@ async function saveHistory(blob,scriptText,voice){
  try{
   const db=await openHistoryDB(),tx=db.transaction(DB_STORE,'readwrite'),store=tx.objectStore(DB_STORE);
   store.add({blob,script:scriptText,voice,created:Date.now()});
-  const all=await new Promise((resolve,reject)=>{const r=store.getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
-  all.sort((a,b)=>b.created-a.created);
-  all.slice(20).forEach(item=>store.delete(item.id));
-  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});
+  let kept=0;
+  await new Promise((resolve,reject)=>{
+   const request=store.index('created').openCursor(null,'prev');
+   request.onsuccess=()=>{
+    const cursor=request.result;if(!cursor){resolve();return}
+    kept++;
+    if(kept>20)cursor.delete();
+    cursor.continue();
+   };
+   request.onerror=()=>reject(request.error);
+   tx.onerror=()=>reject(tx.error);
+   tx.onabort=()=>reject(tx.error||new Error('History save transaction aborted.'));
+   tx.oncomplete=resolve;
+  });
   db.close();await renderHistory();
  }catch(error){console.warn('Could not save local history:',error)}
 }
@@ -249,7 +271,7 @@ generate.addEventListener('click',async()=>{
    parts.push({samples:result.audio,rate:result.sampling_rate});
   }
   setStatus('Building WAV audio…',97);
-  wavBlob=mergeAudioSamples(parts);
+  wavBlob=await mergeAudioSamples(parts);
   if(!wavBlob.size)throw new Error('The WAV file is empty. Please retry generation.');
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
   $('player').src=audioUrl;$('audioCard').classList.add('show');
