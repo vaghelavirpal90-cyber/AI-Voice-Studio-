@@ -94,34 +94,30 @@ function deliverySpeed(text,base){
  if(calm&&!excited)return Math.max(.7,base*.93);
  return base;
 }
-function parseWav(blob){
- return blob.arrayBuffer().then(buffer=>{
-  const view=new DataView(buffer);
-  if(view.getUint32(0,false)!==0x52494646||view.getUint32(8,false)!==0x57415645)throw new Error('The audio engine returned an unsupported WAV format.');
-  let offset=12,fmt=null,data=null;
-  while(offset+8<=view.byteLength){
-   const id=view.getUint32(offset,false),size=view.getUint32(offset+4,true),begin=offset+8;
-   if(id===0x666d7420)fmt=new Uint8Array(buffer,begin,size);
-   if(id===0x64617461)data=new Uint8Array(buffer,begin,size);
-   offset=begin+size+(size%2);
+function mergeAudioSamples(parts,pauseMs=260){
+ if(!parts.length)throw new Error('No audio was generated.');
+ const rate=parts[0].rate;
+ if(!Number.isFinite(rate)||rate<=0)throw new Error('The audio engine returned an invalid sample rate.');
+ if(parts.some(p=>!p.samples||!p.samples.length||p.rate!==rate))throw new Error('The audio engine returned empty or inconsistent audio samples.');
+ const pauseSamples=Math.round(rate*pauseMs/1000);
+ const totalSamples=parts.reduce((n,p)=>n+p.samples.length,0)+pauseSamples*Math.max(0,parts.length-1);
+ if(!totalSamples)throw new Error('The generated audio contains no samples.');
+ const dataBytes=totalSamples*2,buffer=new ArrayBuffer(44+dataBytes),view=new DataView(buffer);
+ const writeId=(offset,value)=>{for(let i=0;i<4;i++)view.setUint8(offset+i,value.charCodeAt(i))};
+ writeId(0,'RIFF');view.setUint32(4,36+dataBytes,true);writeId(8,'WAVE');
+ writeId(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);
+ view.setUint16(22,1,true);view.setUint32(24,rate,true);view.setUint32(28,rate*2,true);
+ view.setUint16(32,2,true);view.setUint16(34,16,true);writeId(36,'data');view.setUint32(40,dataBytes,true);
+ let offset=44;
+ for(let i=0;i<parts.length;i++){
+  const samples=parts[i].samples;
+  for(let j=0;j<samples.length;j++){
+   const value=Math.max(-1,Math.min(1,samples[j]));
+   view.setInt16(offset,value<0?value*32768:value*32767,true);offset+=2;
   }
-  if(!fmt||!data)throw new Error('Could not read generated WAV audio.');
-  const fv=new DataView(fmt.buffer,fmt.byteOffset,fmt.byteLength);
-  return {fmt:new Uint8Array(fmt),data:new Uint8Array(data),channels:fv.getUint16(2,true),rate:fv.getUint32(4,true),bits:fv.getUint16(14,true)};
- });
-}
-function mergeWavParts(parts,pauseMs=260){
- const first=parts[0], bytesPerSample=Math.max(1,first.bits/8), silenceLength=Math.round(first.rate*pauseMs/1000)*first.channels*bytesPerSample;
- const total=parts.reduce((n,p)=>n+p.data.length,0)+silenceLength*Math.max(0,parts.length-1);
- const header=new ArrayBuffer(44),v=new DataView(header),fmt=first.fmt;
- const align=first.channels*bytesPerSample,byteRate=first.rate*align;
- v.setUint32(0,0x46464952,false);v.setUint32(4,36+total,true);v.setUint32(8,0x45564157,false);
- v.setUint32(12,0x20746d66,false);v.setUint32(16,16,true);v.setUint16(20,1,true);
- v.setUint16(22,first.channels,true);v.setUint32(24,first.rate,true);v.setUint32(28,byteRate,true);
- v.setUint16(32,align,true);v.setUint16(34,first.bits,true);v.setUint32(36,0x61746164,false);v.setUint32(40,total,true);
- const chunks=[new Uint8Array(header)];
- parts.forEach((p,i)=>{chunks.push(p.data);if(i<parts.length-1)chunks.push(new Uint8Array(silenceLength))});
- return new Blob(chunks,{type:'audio/wav'});
+  if(i<parts.length-1){offset+=pauseSamples*2}
+ }
+ return new Blob([buffer],{type:'audio/wav'});
 }
 const DB_NAME='ai-voice-studio-history',DB_STORE='generations';
 function openHistoryDB(){
@@ -215,10 +211,12 @@ generate.addEventListener('click',async()=>{
    const pct=10+Math.round((i/paragraphs.length)*85);
    setStatus('Generating paragraph '+(i+1)+' of '+paragraphs.length+'…',pct);
    const result=await synthesizer.generate(paragraphs[i],{voice,speed:deliverySpeed(paragraphs[i],baseSpeed)});
-   parts.push(await parseWav(result.toBlob()));
+   if(!result?.audio?.length||!result?.sampling_rate)throw new Error('The voice engine returned empty audio. Please retry generation.');
+   parts.push({samples:result.audio,rate:result.sampling_rate});
   }
-  setStatus('Merging audio paragraphs…',97);
-  wavBlob=mergeWavParts(parts);
+  setStatus('Building WAV audio…',97);
+  wavBlob=mergeAudioSamples(parts);
+  if(!wavBlob.size)throw new Error('The WAV file is empty. Please retry generation.');
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
   $('player').src=audioUrl;$('audioCard').classList.add('show');
   await saveHistory(wavBlob,text,voice);
