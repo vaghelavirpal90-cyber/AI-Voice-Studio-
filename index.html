@@ -54,7 +54,7 @@ generate.addEventListener('click',async()=>{
  if(text.length>12000){setStatus('Please keep your script under 12,000 characters.',0);return}
  generate.disabled=true;$('audioCard').classList.remove('show');
  try{
-  if(!synthesizer){setStatus('Downloading AI voice model. First load may take a few minutes…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.total)setStatus('Downloading model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)}})}
+  if(!synthesizer){setStatus('Downloading AI voice model. First load may take a few minutes…',8);synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.total)setStatus('Downloading model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)}})}
   setStatus('Generating your voice…',95);
   const result=await synthesizer.generate(text,{voice:$('voice').value,speed:Number($('speed').value)});
   wavBlob=result.toBlob();
