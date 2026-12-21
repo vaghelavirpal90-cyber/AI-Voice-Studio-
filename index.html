@@ -43,9 +43,10 @@
 <footer class="foot">AI Voice Studio · Powered by open-source Kokoro TTS</footer>
 </div>
 <script type="module">
-import { KokoroTTS } from 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
+
 const $ = id => document.getElementById(id);
-let synthesizer = null, audioUrl = null, wavBlob = null, engineName = '';
+let audioUrl = null, wavBlob = null, engineName = 'WASM Q8';
+let voiceWorker=null,workerReady=null,workerSeq=0;const workerJobs=new Map();
 const voiceSets = {
  'en-us': {
   female: [['af_heart','Heart'],['af_alloy','Alloy'],['af_aoede','Aoede'],['af_bella','Bella'],['af_jessica','Jessica'],['af_kore','Kore'],['af_nicole','Nicole'],['af_nova','Nova'],['af_river','River'],['af_sarah','Sarah'],['af_sky','Sky']],
@@ -231,16 +232,35 @@ async function renderHistory(){
  }catch(error){host.textContent='Local history is unavailable in this browser.';console.warn(error)}
 }
 renderHistory();
-async function ensureSynthesizer(){
- if(synthesizer)return;
- const progress_callback=p=>{
-  if(p.status==='progress'&&p.total)setStatus('Downloading compact voice model… '+Math.round(p.progress)+'%',Math.min(88,8+p.progress*.8));
-  else if(p.status==='done')setStatus('Model downloaded. Loading mobile-safe engine…',90);
- };
- // Use quantized WASM on phones: fp32 WebGPU can exhaust mobile GPU memory.
- setStatus('Starting mobile-safe voice engine…',5);
- synthesizer=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-ONNX',{dtype:'q8',device:'wasm',progress_callback});
- engineName='WASM Q8';
+function ensureVoiceWorker(){
+ if(voiceWorker)return Promise.resolve();
+ if(workerReady)return workerReady;
+ workerReady=new Promise((resolve,reject)=>{
+  try{
+   voiceWorker=new Worker(new URL('./voice-worker.js',import.meta.url),{type:'module'});
+   voiceWorker.onmessage=event=>{
+    const msg=event.data||{};
+    if(msg.type==='progress'){setStatus(msg.message,msg.progress||5);return}
+    const job=workerJobs.get(msg.id);if(!job)return;
+    if(msg.type==='result'){workerJobs.delete(msg.id);job.resolve(new Blob([msg.buffer],{type:'audio/wav'}))}
+    else if(msg.type==='error'){workerJobs.delete(msg.id);job.reject(new Error(msg.error||'Voice worker failed.'))}
+    if(msg.type==='ready')resolve();
+   };
+   voiceWorker.onerror=event=>{const error=new Error(event.message||'Voice worker crashed.');workerJobs.forEach(job=>job.reject(error));workerJobs.clear();reject(error)};
+   voiceWorker.postMessage({type:'init'});
+   const timer=setTimeout(()=>reject(new Error('Voice engine initialization timed out. Reload the page and try again.')),180000);
+   workerReady.then(()=>clearTimeout(timer),()=>clearTimeout(timer));
+  }catch(error){reject(error)}
+ });
+ return workerReady;
+}
+async function generateClip(text,voice,speed){
+ await ensureVoiceWorker();
+ const id=++workerSeq;
+ return new Promise((resolve,reject)=>{
+  workerJobs.set(id,{resolve,reject});
+  voiceWorker.postMessage({type:'generate',id,text,voice,speed});
+ });
 }
 async function getCachedPreview(voice){
  const db=await openHistoryDB(),tx=db.transaction('voicePreviews','readonly'),req=tx.objectStore('voicePreviews').get(voice);
@@ -257,10 +277,8 @@ $('previewVoice').addEventListener('click',async()=>{
  try{
   let blob=await getCachedPreview(voice);
   if(!blob){
-   await ensureSynthesizer();
    $('previewStatus').textContent='Creating this voice sample for the first time…';
-   const sample=await synthesizer.generate('Hello! This is a voice preview. I can speak clearly, naturally, and with expression.',{voice,speed:1});
-   blob=sample.toBlob();await cachePreview(voice,blob);
+   blob=await generateClip('Hello! This is a voice preview. I can speak clearly, naturally, and with expression.',voice,1);await cachePreview(voice,blob);
   }
   const player=$('previewPlayer');if(player.dataset.url)URL.revokeObjectURL(player.dataset.url);
   const url=URL.createObjectURL(blob);player.dataset.url=url;player.src=url;player.style.display='block';
@@ -274,14 +292,13 @@ generate.addEventListener('click',async()=>{
  if(text.length>12000){setStatus('Please keep your script under 12,000 characters.',0);return}
  generate.disabled=true;$('audioCard').classList.remove('show');
  try{
-  await ensureSynthesizer();
+  await ensureVoiceWorker();
   const paragraphs=splitIntoParagraphs(text),parts=[],baseSpeed=Number($('speed').value),voice=$('voice').value;
   for(let i=0;i<paragraphs.length;i++){
    const pct=10+Math.round((i/paragraphs.length)*85);
    setStatus('Generating paragraph '+(i+1)+' of '+paragraphs.length+'…',pct);
-   const result=await synthesizer.generate(paragraphs[i],{voice,speed:deliverySpeed(paragraphs[i],baseSpeed)});
-   if(!result?.toBlob)throw new Error('The voice engine returned an unsupported audio result.');
-   const clip=await inspectWavBlob(result.toBlob());
+   const clipBlob=await generateClip(paragraphs[i],voice,deliverySpeed(paragraphs[i],baseSpeed));
+   const clip=await inspectWavBlob(clipBlob);
    parts.push(clip);
    setStatus('Generated paragraph '+(i+1)+' of '+paragraphs.length+'. Preparing final audio…',10+Math.round((i+1)/paragraphs.length*85));
   }
