@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>AI Voice Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#090d19;--panel:#11182a;--line:#27334c;--muted:#9aa8c2;--text:#f4f7ff;--accent:#8b7cff;--cyan:#54d6d0}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 80% -10%,#30275d66,transparent 60%),var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+.wrap{max-width:1050px;margin:auto;padding:28px 18px 60px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:42px}.brand{display:flex;gap:12px;align-items:center;font-weight:750;font-size:19px}.logo{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--accent),#4bc9d1);display:grid;place-items:center;font-size:21px;box-shadow:0 8px 30px #6555da55}.pill{border:1px solid var(--line);border-radius:99px;padding:7px 12px;color:#b9c7df;font-size:12px}
+.hero{text-align:center;margin-bottom:30px}.eyebrow{color:var(--cyan);font-size:12px;font-weight:750;letter-spacing:2px;text-transform:uppercase}.hero h1{font-size:clamp(32px,6vw,52px);line-height:1.08;margin:12px 0;background:linear-gradient(90deg,#fff,#b8b1ff 60%,#83e7df);background-clip:text;color:transparent}.hero p{color:var(--muted);max-width:570px;margin:0 auto}
+.studio{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(250px,.8fr);gap:18px;align-items:start}.card{background:linear-gradient(160deg,#151d32f2,#0f1627f2);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 18px 55px #0003}.card h2{font-size:16px;margin:0 0 15px}.label{display:block;color:#c5cfe2;font-size:13px;font-weight:650;margin:0 0 8px}textarea,select{width:100%;border:1px solid #33415e;background:#0b1221;color:var(--text);border-radius:13px;padding:13px;font:inherit;outline:none}textarea{min-height:220px;resize:vertical;line-height:1.65}textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #8b7cff22}.meta{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:7px}.field{margin-bottom:18px}.range-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.range-head output{color:var(--cyan);font-weight:700;font-size:13px}input[type=range]{width:100%;accent-color:var(--accent)}.hint{font-size:12px;color:var(--muted);margin-top:6px}
+.btn{border:0;border-radius:13px;padding:13px 16px;font:inherit;font-weight:750;cursor:pointer;transition:.2s}.primary{width:100%;background:linear-gradient(100deg,#8b7cff,#5d9be8);color:white;box-shadow:0 8px 24px #6d66e844}.primary:disabled{opacity:.55;cursor:wait}.secondary{background:#202b42;color:#e7edff;border:1px solid #354462}.actions{display:flex;gap:10px;margin-top:14px}.actions .btn{flex:1}.status{display:none;margin-top:14px;border-radius:12px;background:#0b1221;border:1px solid var(--line);padding:11px 13px;color:#c8d3e9;font-size:13px}.status.show{display:block}.bar{height:5px;border-radius:5px;background:#27334c;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--cyan));transition:width .3s}.audio-card{margin-top:18px;display:none}.audio-card.show{display:block}.audio-card audio{width:100%;margin:8px 0 12px}.side-note{color:var(--muted);font-size:13px}.feature{display:flex;gap:11px;margin:17px 0}.feature-icon{width:34px;height:34px;flex:none;border-radius:11px;background:#26264a;display:grid;place-items:center}.feature b{display:block;font-size:13px}.feature span{font-size:12px;color:var(--muted)}.foot{text-align:center;color:#73819b;font-size:12px;margin-top:26px}.small{font-size:11px;color:#71809c;margin-top:15px}
+@media(max-width:760px){.studio{grid-template-columns:1fr}.wrap{padding-top:18px}.top{margin-bottom:30px}.card{padding:18px}.hero{margin-bottom:22px}textarea{min-height:190px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top"><div class="brand"><div class="logo">♫</div>AI Voice Studio</div><span class="pill">Kokoro AI · Runs in your browser</span></header>
+<section class="hero"><div class="eyebrow">Your words, brought to life</div><h1>Turn text into natural voice.</h1><p>Write or paste your script, choose a voice, and generate audio you can listen to and save.</p></section>
+<main class="studio">
+<section class="card">
+<h2>✍️ Your script</h2>
+<label class="label" for="script">Text to speak</label>
+<textarea id="script" maxlength="12000" placeholder="Type or paste your voiceover script here…">Hey guys! Today in this video, I'll show you the best way to level up your gears.</textarea>
+<div class="meta"><span>Use punctuation for natural pauses.</span><span id="count">0 / 12,000</span></div>
+<div class="audio-card" id="audioCard"><label class="label">Your generated voice</label><audio id="player" controls></audio><button class="btn secondary" id="download">↓ Download WAV</button></div>
+</section>
+<aside class="card">
+<h2>🎛️ Voice settings</h2>
+<div class="field"><label class="label" for="language">Language / accent</label><select id="language"><option value="en-us">English (US)</option><option value="en-gb">English (UK)</option><option value="ja">Japanese</option><option value="zh">Chinese</option><option value="es">Spanish</option><option value="fr">French</option><option value="hi">Hindi</option><option value="it">Italian</option><option value="pt-br">Portuguese (Brazil)</option></select></div>
+<div class="field"><label class="label" for="voice">Voice</label><select id="voice"><option value="af_heart">Heart · Female</option><option value="af_bella">Bella · Female</option><option value="af_nicole">Nicole · Female</option><option value="am_michael">Michael · Male</option><option value="am_fenrir">Fenrir · Male</option><option value="bf_emma">Emma · British female</option><option value="bm_george">George · British male</option></select><div class="hint">Voice availability depends on selected language.</div></div>
+<div class="field"><div class="range-head"><label class="label" for="speed">Speaking speed</label><output id="speedValue">1.0×</output></div><input id="speed" type="range" min=".7" max="1.3" value="1" step=".05"><div class="meta"><span>Slower</span><span>Faster</span></div></div>
+<button class="btn primary" id="generate">Generate AI Voice&nbsp; →</button>
+<div class="status" id="status"><span id="statusText">Preparing voice engine…</span><div class="bar"><i id="progress"></i></div></div>
+<div class="small">First use downloads the AI voice model. Keep this page open while it loads and generates audio.</div>
+</aside>
+</main>
+<aside class="card" style="margin-top:18px"><h2>✨ Made for simple voiceovers</h2><div class="feature"><div class="feature-icon">🎧</div><div><b>Preview before saving</b><span>Listen to your generated speech directly in the studio.</span></div></div><div class="feature"><div class="feature-icon">⬇️</div><div><b>Download your audio</b><span>Save a WAV file and add it to your video editor.</span></div></div><div class="feature"><div class="feature-icon">🔒</div><div><b>Local generation</b><span>Your script is processed in your browser after the model loads.</span></div></div></aside>
+<footer class="foot">AI Voice Studio · Powered by open-source Kokoro TTS</footer>
+</div>
+<script type="module">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2';
+env.allowLocalModels = false;
+const $ = id => document.getElementById(id);
+let synthesizer = null, audioUrl = null, wavBlob = null;
+const script = $('script'), generate = $('generate'), status = $('status');
+script.addEventListener('input',()=> $('count').textContent = script.value.length.toLocaleString()+' / 12,000');
+$('count').textContent = script.value.length.toLocaleString()+' / 12,000';
+$('speed').addEventListener('input',()=> $('speedValue').textContent = Number($('speed').value).toFixed(2)+'×');
+function setStatus(message,pct){status.classList.add('show');$('statusText').textContent=message;$('progress').style.width=pct+'%'}
+function toWav(samples,sampleRate){
+ const buffer=new ArrayBuffer(44+samples.length*2),view=new DataView(buffer);
+ const write=(o,s)=>{for(let i=0;i<s.length;i++)view.setUint8(o+i,s.charCodeAt(i))};
+ write(0,'RIFF');view.setUint32(4,36+samples.length*2,true);write(8,'WAVE');write(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);write(36,'data');view.setUint32(40,samples.length*2,true);
+ let offset=44;for(let i=0;i<samples.length;i++){const s=Math.max(-1,Math.min(1,samples[i]));view.setInt16(offset,s<0?s*0x8000:s*0x7fff,true);offset+=2}
+ return new Blob([buffer],{type:'audio/wav'});
+}
+generate.addEventListener('click',async()=>{
+ const text=script.value.trim();if(!text){setStatus('Please enter some text first.',0);return}
+ if(text.length>12000){setStatus('Please keep your script under 12,000 characters.',0);return}
+ generate.disabled=true;$('audioCard').classList.remove('show');
+ try{
+  if(!synthesizer){setStatus('Downloading AI voice model. First load may take a few minutes…',8);synthesizer=await pipeline('text-to-speech','onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.total)setStatus('Downloading model… '+Math.round(p.progress)+'%',Math.min(90,10+p.progress*.8));else if(p.status==='done')setStatus('Model ready. Preparing voice…',92)}})}
+  setStatus('Generating your voice…',95);
+  const result=await synthesizer(text,{speaker_id:$('voice').value,speed:Number($('speed').value)});
+  wavBlob=toWav(result.audio,result.sampling_rate);
+  if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl=URL.createObjectURL(wavBlob);
+  $('player').src=audioUrl;$('audioCard').classList.add('show');setStatus('Your AI voice is ready!',100);
+ }catch(err){console.error(err);setStatus('Could not generate audio: '+(err?.message||'Unknown error')+'. Check your connection and try again.',0)}
+ finally{generate.disabled=false}
+});
+$('download').addEventListener('click',()=>{if(!wavBlob)return;const a=document.createElement('a');a.href=audioUrl;a.download='ai-voice-studio.wav';a.click()});
+$('language').addEventListener('change',()=>{
+ const lang=$('language').value,voices={
+ 'en-us':[['af_heart','Heart · Female'],['af_bella','Bella · Female'],['af_nicole','Nicole · Female'],['am_michael','Michael · Male'],['am_fenrir','Fenrir · Male']],
+ 'en-gb':[['bf_emma','Emma · Female'],['bf_isabella','Isabella · Female'],['bm_george','George · Male'],['bm_lewis','Lewis · Male']],
+ 'ja':[['jf_alpha','Alpha · Female'],['jf_gongitsune','Gongitsune · Female'],['jm_kumo','Kumo · Male']],
+ 'zh':[['zf_xiaobei','Xiaobei · Female'],['zf_xiaoni','Xiaoni · Female'],['zm_yunxi','Yunxi · Male']],
+ 'es':[['ef_dora','Dora · Female'],['em_alex','Alex · Male']],
+ 'fr':[['ff_siwis','Siwis · Female']],
+ 'hi':[['hf_alpha','Alpha · Female'],['hm_omega','Omega · Male']],
+ 'it':[['if_sara','Sara · Female'],['im_nicola','Nicola · Male']],
+ 'pt-br':[['pf_dora','Dora · Female'],['pm_alex','Alex · Male']]
+ };
+ $('voice').innerHTML=voices[lang].map(v=>'<option value="'+v[0]+'">'+v[1]+'</option>').join('');
+});
+</script>
+</body></html>
